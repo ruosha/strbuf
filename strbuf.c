@@ -2,6 +2,10 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
+#include <ctype.h>
 struct strbuf
 {
     int len;   // 当前缓冲区（字符串）长度
@@ -38,8 +42,34 @@ void strbuf_setlen(struct strbuf *sb, size_t len);
 size_t strbuf_avail(const struct strbuf *sb);
 // 向 sb 内存坐标为 pos 位置插入长度为 len 的数据 data
 void strbuf_insert(struct strbuf *sb, size_t pos, const void *data, size_t len);
+// 去除 sb 缓冲区左端的所有空格、制表符和'\t'字符
+void strbuf_ltrim(struct strbuf *sb);
+// 去除 sb 缓冲区右端的所有空格、制表符和'\t'字符
+void strbuf_rtrim(struct strbuf *sb);
+// 删除 sb 缓冲区从 pos 坐标开始长度为 len 的内容
+void strbuf_remove(struct strbuf *sb, size_t pos, size_t len);
+static int test_passed = 0;
+static int test_failed = 0;
+
+static void check(int ok, const char *name)
+{
+    if (ok)
+    {
+        test_passed++;
+        printf("[PASS] %s\n", name);
+    }
+    else
+    {
+        test_failed++;
+        printf("[FAIL] %s\n", name);
+    }
+}
+
 int main()
 {
+#ifdef _WIN32
+    SetConsoleOutputCP(CP_UTF8); // 源码为 UTF-8，控制台默认 GBK 会乱码
+#endif
     // 虽然这个缩写是碰巧但还是很难绷得住
     // 以下 main 函数测试部分由 ai 生成
     struct strbuf sb, sb2, a, b;
@@ -48,43 +78,43 @@ int main()
 
     /* init / release */
     strbuf_init(&sb, 16);
-    assert(sb.buf != NULL);
-    assert(sb.len == 0);
-    assert(sb.alloc == 16);
-    assert(sb.buf[0] == '\0');
-    assert(strbuf_avail(&sb) == 15);
+    check(sb.buf != NULL, "init: buf 分配成功");
+    check(sb.len == 0, "init: len == 0");
+    check(sb.alloc == 16, "init: alloc == 16");
+    check(sb.buf[0] == '\0', "init: buf[0] == '\\0'");
+    check(strbuf_avail(&sb) == 15, "init: avail == 15");
     strbuf_release(&sb);
-    assert(sb.buf == NULL && sb.len == 0 && sb.alloc == 0);
-    assert(strbuf_avail(&sb) == 0);
+    check(sb.buf == NULL && sb.len == 0 && sb.alloc == 0, "release: 字段清零");
+    check(strbuf_avail(&sb) == 0, "release: avail == 0");
 
     /* attach */
     strbuf_attach(&sb, "xiyou", 5, 10);
-    assert(sb.len == 5 && sb.alloc == 10);
-    assert(strcmp(sb.buf, "xiyou") == 0);
-    assert(strbuf_avail(&sb) == 4);
+    check(sb.len == 5 && sb.alloc == 10, "attach: len == 5 && alloc == 10");
+    check(strcmp(sb.buf, "xiyou") == 0, "attach: buf == \"xiyou\"");
+    check(strbuf_avail(&sb) == 4, "attach: avail == 4");
 
     /* addstr 触发扩容 */
     strbuf_addstr(&sb, "linux");
-    assert(sb.len == 10 && sb.alloc >= 11);
-    assert(strcmp(sb.buf, "xiyoulinux") == 0);
-    assert(strbuf_avail(&sb) == (size_t)(sb.alloc - sb.len - 1));
+    check(sb.len == 10 && sb.alloc >= 11, "addstr: 追加后自动扩容");
+    check(strcmp(sb.buf, "xiyoulinux") == 0, "addstr: buf == \"xiyoulinux\"");
+    check(strbuf_avail(&sb) == (size_t)(sb.alloc - sb.len - 1), "addstr: avail 计算正确");
 
     /* addch */
     strbuf_addch(&sb, '!');
-    assert(sb.len == 11);
-    assert(strcmp(sb.buf, "xiyoulinux!") == 0);
+    check(sb.len == 11, "addch: len == 11");
+    check(strcmp(sb.buf, "xiyoulinux!") == 0, "addch: buf == \"xiyoulinux!\"");
 
     /* add */
     strbuf_add(&sb, "AB", 2);
-    assert(sb.len == 13);
-    assert(strcmp(sb.buf, "xiyoulinux!AB") == 0);
+    check(sb.len == 13, "add: len == 13");
+    check(strcmp(sb.buf, "xiyoulinux!AB") == 0, "add: buf == \"xiyoulinux!AB\"");
 
     /* addbuf */
     strbuf_init(&sb2, 4);
     strbuf_add(&sb2, "ok", 2);
     strbuf_addbuf(&sb2, &sb);
-    assert(sb2.len == 15);
-    assert(strcmp(sb2.buf, "okxiyoulinux!AB") == 0);
+    check(sb2.len == 15, "addbuf: len == 15");
+    check(strcmp(sb2.buf, "okxiyoulinux!AB") == 0, "addbuf: buf == \"okxiyoulinux!AB\"");
     strbuf_release(&sb2);
     strbuf_release(&sb);
 
@@ -92,8 +122,8 @@ int main()
     strbuf_attach(&a, "a\0b", 3, 4);
     strbuf_init(&b, 4);
     strbuf_addbuf(&b, &a);
-    assert(b.len == 3);
-    assert(memcmp(b.buf, "a\0b", 3) == 0);
+    check(b.len == 3, "addbuf 二进制: len == 3");
+    check(memcmp(b.buf, "a\0b", 3) == 0, "addbuf 二进制: 内容完整（含 '\\0'）");
     strbuf_release(&a);
     strbuf_release(&b);
 
@@ -101,72 +131,119 @@ int main()
     strbuf_init(&b, 4);
     strbuf_addstr(&b, "abc");
     strbuf_addbuf(&b, &b);
-    assert(b.len == 6);
-    assert(strcmp(b.buf, "abcabc") == 0);
+    check(b.len == 6, "addbuf 自追加: len == 6");
+    check(strcmp(b.buf, "abcabc") == 0, "addbuf 自追加: buf == \"abcabc\"");
     strbuf_release(&b);
 
     /* cmp */
     strbuf_attach(&a, "abc", 3, 4);
     strbuf_attach(&b, "abc", 3, 4);
-    assert(strbuf_cmp(&a, &b) == 0);
+    check(strbuf_cmp(&a, &b) == 0, "cmp: 相同内容返回 0");
     strbuf_addch(&b, 'd');
-    assert(strbuf_cmp(&a, &b) < 0);
+    check(strbuf_cmp(&a, &b) < 0, "cmp: 长度不同时结果 < 0");
     strbuf_setlen(&b, 3);
     b.buf[0] = 'x';
-    assert(strbuf_cmp(&a, &b) != 0);
+    check(strbuf_cmp(&a, &b) != 0, "cmp: 长度相同内容不同返回非 0");
 
     /* swap */
     strbuf_swap(&a, &b);
-    assert(strcmp(a.buf, "xbc") == 0 && a.len == 3);
-    assert(strcmp(b.buf, "abc") == 0 && b.len == 3);
+    check(strcmp(a.buf, "xbc") == 0 && a.len == 3, "swap: a 变成 \"xbc\"");
+    check(strcmp(b.buf, "abc") == 0 && b.len == 3, "swap: b 变成 \"abc\"");
     strbuf_release(&a);
     strbuf_release(&b);
 
     /* reset */
     strbuf_attach(&a, "hello", 5, 10);
     strbuf_reset(&a);
-    assert(a.len == 0 && a.alloc == 10);
-    assert(a.buf[0] == '\0');
+    check(a.len == 0 && a.alloc == 10, "reset: len 清零，alloc 不变");
+    check(a.buf[0] == '\0', "reset: buf[0] == '\\0'");
 
     /* grow */
     strbuf_release(&a);
     strbuf_init(&a, 4);
     strbuf_grow(&a, 0);
-    assert(a.alloc == 4);
+    check(a.alloc == 4, "grow: extra == 0 不扩容");
     strbuf_grow(&a, 10);
-    assert(a.alloc >= 11);
-    assert(strbuf_avail(&a) >= 10);
+    check(a.alloc >= 11, "grow: 扩容后 alloc >= 11");
+    check(strbuf_avail(&a) >= 10, "grow: 扩容后 avail >= 10");
     strbuf_release(&a);
 
     /* detach */
     strbuf_attach(&a, "detach", 6, 10);
     p = strbuf_detach(&a, &sz);
-    assert(p != NULL);
-    assert(sz == 10);
-    assert(strcmp(p, "detach") == 0);
-    assert(a.buf == NULL && a.len == 0 && a.alloc == 0);
+    check(p != NULL, "detach: 返回非空指针");
+    check(sz == 10, "detach: *sz == alloc == 10");
+    check(strcmp(p, "detach") == 0, "detach: 内容为 \"detach\"");
+    check(a.buf == NULL && a.len == 0 && a.alloc == 0, "detach: sb 被清空");
     free(p);
 
     /* setlen */
     strbuf_attach(&a, "abcdef", 6, 10);
     strbuf_setlen(&a, 3);
-    assert(a.len == 3 && strcmp(a.buf, "abc") == 0);
+    check(a.len == 3 && strcmp(a.buf, "abc") == 0, "setlen: 截断为 \"abc\"");
     strbuf_setlen(&a, 100); // 超过容量被钳制到 alloc - 1
-    assert(a.len == 9 && a.buf[9] == '\0');
+    check(a.len == 9 && a.buf[9] == '\0', "setlen: 超容量钳制到 alloc - 1");
     strbuf_release(&a);
 
     /* insert */
     strbuf_attach(&a, "helloworld", 10, 11);
     strbuf_insert(&a, 5, ", ", 2);
-    assert(a.len == 12 && strcmp(a.buf, "hello, world") == 0);
+    check(a.len == 12 && strcmp(a.buf, "hello, world") == 0, "insert: 中间插入 \", \"");
     strbuf_insert(&a, 0, ">>", 2);
-    assert(a.len == 14 && strcmp(a.buf, ">>hello, world") == 0);
+    check(a.len == 14 && strcmp(a.buf, ">>hello, world") == 0, "insert: 头部插入 \">>\"");
     strbuf_insert(&a, 100, "!", 1); // pos 越界按末尾处理
-    assert(a.len == 15 && strcmp(a.buf, ">>hello, world!") == 0);
+    check(a.len == 15 && strcmp(a.buf, ">>hello, world!") == 0, "insert: pos 越界按末尾处理");
     strbuf_insert(&a, 2, a.buf, 2); // 自引用插入
-    assert(a.len == 17 && strcmp(a.buf, ">>>>hello, world!") == 0);
+    check(a.len == 17 && strcmp(a.buf, ">>>>hello, world!") == 0, "insert: 自引用插入");
     strbuf_release(&a);
 
+    /* ltrim */
+    strbuf_attach(&a, "   \t\nabc  ", 10, 11);
+    strbuf_ltrim(&a);
+    check(a.len == 5 && strcmp(a.buf, "abc  ") == 0, "ltrim: 去掉前导空白");
+    strbuf_release(&a);
+    strbuf_attach(&a, "   \t", 4, 5); // 全空白
+    strbuf_ltrim(&a);
+    check(a.len == 0 && a.buf[0] == '\0', "ltrim: 全空白变空串");
+    strbuf_release(&a);
+    strbuf_attach(&a, "abc", 3, 4); // 无前导空白
+    strbuf_ltrim(&a);
+    check(a.len == 3 && strcmp(a.buf, "abc") == 0, "ltrim: 无前导空白保持不变");
+    strbuf_release(&a);
+
+    /* rtrim */
+    strbuf_attach(&a, "  abc \t\n", 8, 9);
+    strbuf_rtrim(&a);
+    check(a.len == 5 && strcmp(a.buf, "  abc") == 0, "rtrim: 去掉尾部空白");
+    strbuf_release(&a);
+    strbuf_attach(&a, " \t \n", 4, 5); // 全空白
+    strbuf_rtrim(&a);
+    check(a.len == 0 && a.buf[0] == '\0', "rtrim: 全空白变空串");
+    strbuf_release(&a);
+    strbuf_attach(&a, "abc", 3, 4); // 无尾部空白
+    strbuf_rtrim(&a);
+    check(a.len == 3 && strcmp(a.buf, "abc") == 0, "rtrim: 无尾部空白保持不变");
+    strbuf_release(&a);
+
+    /* remove */
+    strbuf_attach(&a, "abcdef", 6, 7);
+    strbuf_remove(&a, 1, 2);
+    check(a.len == 4 && strcmp(a.buf, "adef") == 0, "remove: 删除中间 (1,2) -> \"adef\"");
+    strbuf_remove(&a, 0, 4); // 删光
+    check(a.len == 0 && a.buf[0] == '\0', "remove: 删光后为空串");
+    strbuf_release(&a);
+    strbuf_attach(&a, "abcdef", 6, 7);
+    strbuf_remove(&a, 4, 100); // len 越界，按剩余长度截断
+    check(a.len == 4 && strcmp(a.buf, "abcd") == 0, "remove: len 越界按剩余长度截断");
+    strbuf_remove(&a, 100, 2); // pos 越界，无操作
+    check(a.len == 4 && strcmp(a.buf, "abcd") == 0, "remove: pos 越界无操作");
+    strbuf_remove(&a, 2, 0); // len 为 0，无操作
+    check(a.len == 4 && strcmp(a.buf, "abcd") == 0, "remove: len 为 0 无操作");
+    strbuf_release(&a);
+
+    printf("\n%d passed, %d failed\n", test_passed, test_failed);
+    if (test_failed > 0)
+        return 1;
     puts("all tests passed");
     return 0;
 }
@@ -239,7 +316,7 @@ void strbuf_grow(struct strbuf *sb, size_t extra)
     need = (size_t)sb->len + extra + 1;
     new_alloc = sb->alloc > 0 ? (size_t)sb->alloc : 16; // 未分配过时从 16 开始
     while (new_alloc < need)
-        new_alloc *= 2; // 每次扩大二倍直到满足需求
+        new_alloc *= 2;                      // 每次扩大二倍直到满足需求
     n = (char *)realloc(sb->buf, new_alloc); // 重新分配内存
     if (!n)
         return;
@@ -324,4 +401,37 @@ void strbuf_insert(struct strbuf *sb, size_t pos, const void *data, size_t len)
     sb->len += (int)len;
     sb->buf[sb->len] = '\0';
     free(tmp);
+}
+void strbuf_ltrim(struct strbuf *sb)
+{
+    int k = 0;
+    while (k < sb->len && isspace((unsigned char)sb->buf[k]))
+        k++;
+    if (k > 0)
+    {
+        memmove(sb->buf, sb->buf + k, (size_t)(sb->len - k));
+        sb->len -= k;
+        sb->buf[sb->len] = '\0';
+    }
+}
+void strbuf_rtrim(struct strbuf *sb)
+{
+    int k = sb->len;
+    while (k > 0 && isspace((unsigned char)sb->buf[k - 1]))
+        k--;
+    sb->len = k;
+    sb->buf[k] = '\0';
+}
+void strbuf_remove(struct strbuf *sb, size_t pos, size_t len)
+{
+    // 防止越界
+    if (pos > (size_t)sb->len)
+        pos = (size_t)sb->len;
+    if (len > (size_t)sb->len - pos)
+        len = (size_t)sb->len - pos;
+    if (len == 0) // 无需删除
+        return;
+    memmove(sb->buf + pos, sb->buf + pos + len, (size_t)sb->len - pos - len);
+    sb->len -= (int)len;
+    sb->buf[sb->len] = '\0';
 }
